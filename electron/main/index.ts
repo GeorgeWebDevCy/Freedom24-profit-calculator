@@ -1,13 +1,10 @@
-import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import os from 'node:os'
+import { app, BrowserWindow, ipcMain, shell } from 'electron'
 import { update } from './update'
 import type { BrowserWindow as ElectronBrowserWindow } from 'electron'
 
-const require = createRequire(import.meta.url)
-const electron = require('electron') as typeof import('electron')
-const { app, BrowserWindow, shell, ipcMain } = electron
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
 // The built directory structure
@@ -31,10 +28,14 @@ process.env.VITE_PUBLIC = VITE_DEV_SERVER_URL
   : RENDERER_DIST
 
 // Disable GPU Acceleration for Windows 7
-if (os.release().startsWith('6.1')) app.disableHardwareAcceleration()
+if (os.release().startsWith('6.1')) {
+  app.disableHardwareAcceleration()
+}
 
 // Set a stable app id so taskbar pinning/notifications map to this app.
-if (process.platform === 'win32') app.setAppUserModelId('com.freedom24.profitcalculator')
+if (process.platform === 'win32') {
+  app.setAppUserModelId('com.freedom24.profitcalculator')
+}
 
 if (!app.requestSingleInstanceLock()) {
   app.quit()
@@ -52,6 +53,8 @@ async function createWindow() {
   win = new BrowserWindow({
     title: 'Freedom24 Profit Calculator',
     icon: windowIcon,
+    show: false,
+    backgroundColor: '#121212',
     webPreferences: {
       preload,
       // Warning: Enable nodeIntegration and disable contextIsolation is not secure in production
@@ -76,6 +79,11 @@ async function createWindow() {
     win?.webContents.send('main-process-message', new Date().toLocaleString())
   })
 
+  win.once('ready-to-show', () => {
+    win?.maximize()
+    win?.show()
+  })
+
   // Make all links open with the browser, not with the application
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith('https:')) shell.openExternal(url)
@@ -85,7 +93,6 @@ async function createWindow() {
   // Auto update
   update(win)
 }
-
 app.whenReady().then(createWindow)
 
 app.on('window-all-closed', () => {
@@ -108,6 +115,10 @@ app.on('activate', () => {
   } else {
     createWindow()
   }
+})
+
+ipcMain.handle('quit-app', () => {
+  app.quit()
 })
 
 // New window example arg: new windows url

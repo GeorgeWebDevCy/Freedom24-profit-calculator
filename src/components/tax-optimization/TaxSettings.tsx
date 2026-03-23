@@ -92,36 +92,24 @@ export const TaxSettingsComponent: React.FC<TaxSettingsProps> = ({ settings, onS
                 </div>
 
                 {/* Tabs */}
-                <div className="flex border-b border-gray-700">
+                <div className="flex gap-2 overflow-x-auto border-b border-gray-700 px-4 pt-3">
                     <button
                         onClick={() => setActiveTab('residency')}
-                        className={`px-6 py-3 text-sm font-medium transition-colors border-b-2 ${
-                            activeTab === 'residency' 
-                                ? 'border-blue-500 text-white bg-gray-800/50' 
-                                : 'border-transparent text-gray-300 hover:text-white hover:bg-white/5'
-                        }`}
+                        className={`app-tab ${activeTab === 'residency' ? 'app-tab--active' : 'app-tab--idle'}`}
                     >
                         <Globe size={16} className="inline mr-2" />
                         Tax Residency
                     </button>
                     <button
                         onClick={() => setActiveTab('optimization')}
-                        className={`px-6 py-3 text-sm font-medium transition-colors border-b-2 ${
-                            activeTab === 'optimization' 
-                                ? 'border-blue-500 text-white bg-gray-800/50' 
-                                : 'border-transparent text-gray-300 hover:text-white hover:bg-white/5'
-                        }`}
+                        className={`app-tab ${activeTab === 'optimization' ? 'app-tab--active' : 'app-tab--idle'}`}
                     >
                         <Target size={16} className="inline mr-2" />
                         Optimization
                     </button>
                     <button
                         onClick={() => setActiveTab('general')}
-                        className={`px-6 py-3 text-sm font-medium transition-colors border-b-2 ${
-                            activeTab === 'general' 
-                                ? 'border-blue-500 text-white bg-gray-800/50' 
-                                : 'border-transparent text-gray-300 hover:text-white hover:bg-white/5'
-                        }`}
+                        className={`app-tab ${activeTab === 'general' ? 'app-tab--active' : 'app-tab--idle'}`}
                     >
                         <DollarSign size={16} className="inline mr-2" />
                         General

@@ -1,6 +1,6 @@
 
 import React, { useState } from 'react';
-import { FileSpreadsheet, CheckCircle, AlertCircle, Briefcase } from 'lucide-react';
+import { FileSpreadsheet, CheckCircle, AlertCircle, Briefcase, Power } from 'lucide-react';
 import type { CalculationResult } from '../lib/types';
 
 interface FileUploadProps {
@@ -61,8 +61,24 @@ export const FileUpload: React.FC<FileUploadProps> = ({ onCalculationComplete })
         }
     };
 
+    const handleQuit = async () => {
+        try {
+            await window.ipcRenderer.invoke('quit-app');
+        } catch (error) {
+            console.error('Failed to quit app', error);
+            window.close();
+        }
+    };
+
     return (
-        <div className="flex flex-col items-center justify-center h-full max-w-4xl mx-auto p-6 space-y-8 animate-in fade-in zoom-in duration-500">
+        <div className="relative flex flex-col items-center justify-center h-full max-w-4xl mx-auto p-6 space-y-8 animate-in fade-in zoom-in duration-500">
+            <button
+                onClick={handleQuit}
+                className="absolute right-6 top-6 px-3 py-1.5 bg-gray-950 hover:bg-red-700 text-gray-100 rounded text-sm flex items-center gap-2 border border-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400/70"
+            >
+                <Power size={14} /> Quit
+            </button>
+
             <div className="text-center space-y-2">
                 <h1 className="text-4xl font-bold bg-gradient-to-r from-blue-400 to-emerald-400 bg-clip-text text-transparent">
                     Freedom24 Profit Calculator

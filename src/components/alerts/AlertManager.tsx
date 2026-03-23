@@ -157,34 +157,22 @@ export const AlertManager: React.FC<AlertManagerProps> = ({ symbols, onAlertsCha
                 Monitoring source: Yahoo Finance free fallback. Volume and whole-portfolio alerts are intentionally disabled in free mode.
             </div>
 
-            <div className="flex border-b border-gray-800">
+            <div className="flex gap-2 overflow-x-auto border-b border-gray-800 px-4 pt-3">
                 <button
                     onClick={() => setActiveTab('active')}
-                    className={`px-4 py-3 text-sm font-medium transition-colors border-b-2 ${
-                        activeTab === 'active'
-                            ? 'border-blue-500 text-white bg-gray-800/50'
-                            : 'border-transparent text-gray-300 hover:text-white hover:bg-white/5'
-                    }`}
+                    className={`app-tab ${activeTab === 'active' ? 'app-tab--active' : 'app-tab--idle'}`}
                 >
                     Active Alerts ({activeAlerts.length})
                 </button>
                 <button
                     onClick={() => setActiveTab('history')}
-                    className={`px-4 py-3 text-sm font-medium transition-colors border-b-2 ${
-                        activeTab === 'history'
-                            ? 'border-blue-500 text-white bg-gray-800/50'
-                            : 'border-transparent text-gray-300 hover:text-white hover:bg-white/5'
-                    }`}
+                    className={`app-tab ${activeTab === 'history' ? 'app-tab--active' : 'app-tab--idle'}`}
                 >
                     History ({notifications.length})
                 </button>
                 <button
                     onClick={() => setActiveTab('settings')}
-                    className={`px-4 py-3 text-sm font-medium transition-colors border-b-2 ${
-                        activeTab === 'settings'
-                            ? 'border-blue-500 text-white bg-gray-800/50'
-                            : 'border-transparent text-gray-300 hover:text-white hover:bg-white/5'
-                    }`}
+                    className={`app-tab ${activeTab === 'settings' ? 'app-tab--active' : 'app-tab--idle'}`}
                 >
                     Settings
                 </button>

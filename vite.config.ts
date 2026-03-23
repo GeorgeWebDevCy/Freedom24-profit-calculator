@@ -12,6 +12,15 @@ export default defineConfig(({ command }) => {
   const isServe = command === 'serve'
   const isBuild = command === 'build'
   const sourcemap = isServe || !!process.env.VSCODE_DEBUG
+  const electronExternals = [
+    'electron',
+    'electron/common',
+    'electron/main',
+    'electron/renderer',
+    'electron/utility',
+  ]
+  const appDependencies = Object.keys('dependencies' in pkg ? pkg.dependencies : {})
+  const external = [...electronExternals, ...appDependencies]
 
   return {
     resolve: {
@@ -43,7 +52,7 @@ export default defineConfig(({ command }) => {
               minify: isBuild,
               outDir: 'dist-electron/main',
               rollupOptions: {
-                external: Object.keys('dependencies' in pkg ? pkg.dependencies : {}),
+                external,
               },
             },
           },
@@ -58,7 +67,7 @@ export default defineConfig(({ command }) => {
               minify: isBuild,
               outDir: 'dist-electron/preload',
               rollupOptions: {
-                external: Object.keys('dependencies' in pkg ? pkg.dependencies : {}),
+                external,
               },
             },
           },

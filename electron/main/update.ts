@@ -1,4 +1,4 @@
-import { createRequire } from 'node:module'
+import { app, ipcMain } from 'electron'
 import type {
   AppUpdater,
   ProgressInfo,
@@ -7,16 +7,13 @@ import type {
 } from 'electron-updater'
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron'
 
-const require = createRequire(import.meta.url)
-const electron = require('electron') as typeof import('electron')
-const { app, ipcMain } = electron
 let cachedAutoUpdater: AppUpdater | null = null
 
-function resolveAutoUpdater(): AppUpdater | null {
+async function resolveAutoUpdater(): Promise<AppUpdater | null> {
   if (cachedAutoUpdater) return cachedAutoUpdater
 
   try {
-    const mod = require('electron-updater') as { autoUpdater?: AppUpdater }
+    const mod = await import('electron-updater')
     cachedAutoUpdater = mod?.autoUpdater ?? null
   } catch (error) {
     console.warn('electron-updater is unavailable, update features are disabled', error)
@@ -52,7 +49,7 @@ export function update(win: BrowserWindow) {
 
   // Checking for updates
   ipcMain.handle('check-update', async () => {
-    const autoUpdater = resolveAutoUpdater()
+    const autoUpdater = await resolveAutoUpdater()
     if (!autoUpdater) {
       return {
         message: 'Auto-update is unavailable in this runtime.',
@@ -74,8 +71,8 @@ export function update(win: BrowserWindow) {
   })
 
   // Start downloading and feedback on progress
-  ipcMain.handle('start-download', (event: IpcMainInvokeEvent) => {
-    const autoUpdater = resolveAutoUpdater()
+  ipcMain.handle('start-download', async (event: IpcMainInvokeEvent) => {
+    const autoUpdater = await resolveAutoUpdater()
     if (!autoUpdater) {
       event.sender.send('update-error', {
         message: 'Auto-update is unavailable in this runtime.',
@@ -104,8 +101,8 @@ export function update(win: BrowserWindow) {
   })
 
   // Install now
-  ipcMain.handle('quit-and-install', () => {
-    const autoUpdater = resolveAutoUpdater()
+  ipcMain.handle('quit-and-install', async () => {
+    const autoUpdater = await resolveAutoUpdater()
     if (!autoUpdater) return
     autoUpdater.quitAndInstall(false, true)
   })

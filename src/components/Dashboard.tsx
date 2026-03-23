@@ -10,7 +10,7 @@ import {
     XAxis,
     YAxis,
 } from 'recharts';
-import { Activity, ArrowDownRight, Clock, DollarSign, Download, PieChart, TrendingUp } from 'lucide-react';
+import { Activity, ArrowDownRight, Clock, DollarSign, Download, PieChart, Power, TrendingUp } from 'lucide-react';
 import { getCachedRates, getExchangeRates } from '../lib/exchange-rate-service';
 import { calculateAnnualizedReturn, calculateWinLossRatio } from '../lib/performance-calculator';
 import {
@@ -386,6 +386,15 @@ export const Dashboard: React.FC<DashboardProps> = ({ data, onReset }) => {
         }
     };
 
+    const handleQuit = async () => {
+        try {
+            await window.ipcRenderer.invoke('quit-app');
+        } catch (error) {
+            console.error('Failed to quit app', error);
+            window.close();
+        }
+    };
+
     const formatCurrency = (value: number, currencyOverride?: string): string => {
         return new Intl.NumberFormat('en-US', {
             style: 'currency',
@@ -555,6 +564,13 @@ export const Dashboard: React.FC<DashboardProps> = ({ data, onReset }) => {
                 >
                     Upload New
                 </button>
+
+                <button
+                    onClick={handleQuit}
+                    className="px-3 py-1.5 bg-gray-950 hover:bg-red-700 text-gray-100 rounded text-sm flex items-center gap-2 border border-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400/70"
+                >
+                    <Power size={14} /> Quit
+                </button>
             </div>
 
             <div className="px-4 py-2 text-xs text-gray-500 border-b border-gray-800">
@@ -648,7 +664,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ data, onReset }) => {
                 </div>
 
                 <div className="bg-gray-900 border border-gray-800 rounded-lg overflow-hidden">
-                    <div className="border-b border-gray-800 px-3 flex gap-2 flex-wrap">
+                    <div className="border-b border-gray-800 px-3 pt-3 flex gap-2 overflow-x-auto">
                         <TabButton active={activeTab === 'trades'} onClick={() => setActiveTab('trades')} label={`Closed Trades (${sortedTrades.length})`} />
                         <TabButton active={activeTab === 'positions'} onClick={() => setActiveTab('positions')} label={`Open Positions (${openPositionsSummary.length})`} />
                         <TabButton active={activeTab === 'dividends'} onClick={() => setActiveTab('dividends')} label={`Dividends (${processedData.dividends.length})`} />
@@ -941,7 +957,7 @@ const KpiCard: React.FC<{ title: string; value: string; icon: React.ReactNode; t
 const TabButton: React.FC<{ active: boolean; onClick: () => void; label: string }> = ({ active, onClick, label }) => (
     <button
         onClick={onClick}
-        className={`px-3 py-2 text-sm border-b-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/60 ${active ? 'border-blue-500 text-white bg-white/5' : 'border-transparent text-gray-300 hover:text-white hover:bg-white/5'}`}
+        className={`app-tab ${active ? 'app-tab--active' : 'app-tab--idle'}`}
     >
         {label}
     </button>
