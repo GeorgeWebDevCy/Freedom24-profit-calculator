@@ -1,7 +1,6 @@
 
 import React, { useState } from 'react';
 import { FileSpreadsheet, CheckCircle, AlertCircle, Briefcase } from 'lucide-react';
-import { ProfitCalculator } from '../lib/calculator';
 import type { CalculationResult } from '../lib/types';
 
 interface FileUploadProps {
@@ -35,6 +34,7 @@ export const FileUpload: React.FC<FileUploadProps> = ({ onCalculationComplete })
         setError(null);
 
         try {
+            const { ProfitCalculator } = await import('../lib/calculator');
             const calculator = new ProfitCalculator();
 
             // Read files
@@ -53,7 +53,7 @@ export const FileUpload: React.FC<FileUploadProps> = ({ onCalculationComplete })
 
             const result = calculator.calculate(method);
             onCalculationComplete(result);
-        } catch (err: any) {
+        } catch (err: unknown) {
             console.error(err);
             setError("Failed to process files. Please ensure they are valid Freedom24 reports.");
         } finally {

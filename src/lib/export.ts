@@ -4,11 +4,33 @@ import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
 import { CalculationResult } from './types';
 
-export const exportToPDF = (data: CalculationResult, year: string) => {
+const inferReportCurrency = (data: CalculationResult, currencyOverride?: string): string => {
+    if (currencyOverride) return currencyOverride;
+
+    return (
+        data.closed_trades[0]?.currency
+        ?? data.dividends[0]?.currency
+        ?? data.fees[0]?.currency
+        ?? Object.values(data.open_positions)[0]?.[0]?.currency
+        ?? Object.keys(data.totals_by_currency)[0]
+        ?? 'USD'
+    );
+};
+
+const formatCurrency = (value: number, currency: string): string => {
+    return new Intl.NumberFormat('en-US', {
+        style: 'currency',
+        currency,
+        maximumFractionDigits: 2,
+    }).format(value);
+};
+
+export const exportToPDF = (data: CalculationResult, year: string, currencyOverride?: string) => {
     const doc = new jsPDF();
     const title = year === 'All'
         ? 'Freedom24 Portfolio Report - All Time'
         : `Freedom24 Portfolio Report - ${year}`;
+    const reportCurrency = inferReportCurrency(data, currencyOverride);
 
     // Title
     doc.setFontSize(18);
@@ -25,10 +47,10 @@ export const exportToPDF = (data: CalculationResult, year: string) => {
 
     const summaryData = [
         ['Metric', 'Value'],
-        ['Net Profit', `$${netProfit.toFixed(2)}`],
-        ['Realized Profit', `$${realized.toFixed(2)}`],
-        ['Dividends', `$${dividends.toFixed(2)}`],
-        ['Fees', `$${fees.toFixed(2)}`],
+        ['Net Profit', formatCurrency(netProfit, reportCurrency)],
+        ['Realized Profit', formatCurrency(realized, reportCurrency)],
+        ['Dividends', formatCurrency(dividends, reportCurrency)],
+        ['Fees', formatCurrency(fees, reportCurrency)],
         ['Open Positions', positions.toString()]
     ];
 
@@ -48,9 +70,9 @@ export const exportToPDF = (data: CalculationResult, year: string) => {
         t.date.toLocaleDateString(),
         t.ticker,
         t.quantity.toString(),
-        t.sell_price.toFixed(2),
-        t.cost_basis.toFixed(2),
-        t.realized_profit.toFixed(2)
+        formatCurrency(t.sell_price, reportCurrency),
+        formatCurrency(t.cost_basis, reportCurrency),
+        formatCurrency(t.realized_profit, reportCurrency)
     ]);
 
     autoTable(doc, {
@@ -75,7 +97,7 @@ export const exportToPDF = (data: CalculationResult, year: string) => {
         const dividendData = data.dividends.map(d => [
             d.date.toLocaleDateString(),
             d.description.substring(0, 50),
-            d.amount.toFixed(2)
+            formatCurrency(d.amount, reportCurrency)
         ]);
 
         autoTable(doc, {
@@ -100,7 +122,7 @@ export const exportToPDF = (data: CalculationResult, year: string) => {
         const feeData = data.fees.map(f => [
             f.date.toLocaleDateString(),
             f.description.substring(0, 50),
-            f.amount.toFixed(2)
+            formatCurrency(f.amount, reportCurrency)
         ]);
 
         autoTable(doc, {
@@ -128,8 +150,8 @@ export const exportToPDF = (data: CalculationResult, year: string) => {
         return [
             ticker,
             totalQty.toString(),
-            avgCost.toFixed(2),
-            totalCost.toFixed(2)
+            formatCurrency(avgCost, reportCurrency),
+            formatCurrency(totalCost, reportCurrency)
         ];
     });
 
@@ -144,12 +166,14 @@ export const exportToPDF = (data: CalculationResult, year: string) => {
     doc.save(`freedom24_report_${year.toLowerCase()}.pdf`);
 };
 
-export const exportToExcel = (data: CalculationResult, year: string) => {
+export const exportToExcel = (data: CalculationResult, year: string, currencyOverride?: string) => {
     const wb = XLSX.utils.book_new();
+    const reportCurrency = inferReportCurrency(data, currencyOverride);
 
     // Summary Sheet
     const summaryData = [
         ['Metric', 'Value'],
+        ['Report Currency', reportCurrency],
         ['Net Profit', data.net_profit],
         ['Realized Profit', data.total_realized_profit],
         ['Dividends', data.total_dividends],

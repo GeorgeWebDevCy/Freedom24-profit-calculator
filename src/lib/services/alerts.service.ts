@@ -14,6 +14,13 @@ import {
 import { fetchStockPrices } from '../price-service';
 import type { StockPrice } from '../price-service';
 
+const normalizeWebhookSettings = (
+    webhook?: Partial<NonNullable<AlertSettings['notificationChannels']['webhook']>>,
+): NonNullable<AlertSettings['notificationChannels']['webhook']> => ({
+    url: webhook?.url ?? '',
+    enabled: webhook?.enabled ?? false,
+});
+
 export class AlertsService {
     private alerts: Map<string, PriceAlert> = new Map();
     private notificationQueue: AlertNotification[] = [];
@@ -26,6 +33,7 @@ export class AlertsService {
 
     constructor(settings: AlertSettings) {
         this.settings = settings;
+        this.loadSettingsFromStorage();
         this.loadAlertsFromStorage();
         this.loadHistoryFromStorage();
     }
@@ -35,6 +43,7 @@ export class AlertsService {
      */
     startMonitoring(symbols: string[]): void {
         this.stopMonitoring(); // Clear any existing interval
+        if (!this.settings.enabled || symbols.length === 0) return;
 
         // Initial fetch
         this.checkPrices(symbols);
@@ -116,6 +125,9 @@ export class AlertsService {
      */
     private evaluateAlert(alert: PriceAlert, currentPrice: number): boolean {
         const { condition } = alert;
+        if (alert.type === 'volume_spike' || alert.type === 'portfolio_value') {
+            return false;
+        }
         
         // Check cooldown period
         if (alert.triggeredAt) {
@@ -130,7 +142,7 @@ export class AlertsService {
             return false;
         }
 
-        const threshold = (condition as any).value;
+        const threshold = condition.value;
         const previousValue = alert.currentValue || alert.threshold;
 
         switch (condition.operator) {
@@ -144,10 +156,10 @@ export class AlertsService {
                 return currentPrice <= threshold;
             case 'percentage':
                 const percentageChange = ((currentPrice - previousValue) / previousValue) * 100;
-                return Math.abs(percentageChange) >= (condition as any).value;
+                return Math.abs(percentageChange) >= threshold;
             case 'dollar_change':
                 const dollarChange = Math.abs(currentPrice - previousValue);
-                return dollarChange >= (condition as any).value;
+                return dollarChange >= threshold;
             default:
                 return false;
         }
@@ -164,7 +176,7 @@ export class AlertsService {
         alert.notificationSent = false;
 
         // Create notification
-        const change = currentPrice - (alert.currentValue || (alert.threshold as any).value);
+        const change = currentPrice - (alert.currentValue || alert.threshold);
         const percentageChange = alert.currentValue ? (change / alert.currentValue) * 100 : 0;
 
         const notification: AlertNotification = {
@@ -199,7 +211,7 @@ export class AlertsService {
             type: alert.type,
             symbol: alert.symbol,
             currentValue: currentPrice,
-            threshold: (alert.threshold as any).value,
+            threshold: alert.threshold,
             change,
             triggered: true,
             acknowledged: false
@@ -333,7 +345,7 @@ export class AlertsService {
             return change > 0 ? 'success' : 'warning';
         }
         
-        if (Math.abs(change) / (alert.threshold as any).value > 0.1) {
+        if (alert.threshold > 0 && Math.abs(change) / alert.threshold > 0.1) {
             return 'warning';
         }
         
@@ -372,7 +384,7 @@ export class AlertsService {
         percentageChange: number
     ): string {
         const symbol = alert.symbol;
-        const threshold = (alert.threshold as any).value;
+        const threshold = alert.threshold;
         
         switch (alert.type) {
             case 'price_above':
@@ -553,8 +565,36 @@ export class AlertsService {
      * Update settings
      */
     updateSettings(newSettings: Partial<AlertSettings>): void {
-        this.settings = { ...this.settings, ...newSettings };
+        this.settings = {
+            ...this.settings,
+            ...newSettings,
+            notificationChannels: {
+                ...this.settings.notificationChannels,
+                ...newSettings.notificationChannels,
+                webhook: normalizeWebhookSettings({
+                    ...this.settings.notificationChannels.webhook,
+                    ...newSettings.notificationChannels?.webhook,
+                }),
+            },
+            quietHours: {
+                ...this.settings.quietHours,
+                ...newSettings.quietHours,
+            },
+        };
         this.saveSettingsToStorage();
+    }
+
+    getSettings(): AlertSettings {
+        return {
+            ...this.settings,
+            notificationChannels: {
+                ...this.settings.notificationChannels,
+                webhook: normalizeWebhookSettings(this.settings.notificationChannels.webhook),
+            },
+            quietHours: {
+                ...this.settings.quietHours,
+            },
+        };
     }
 
     /**
@@ -601,6 +641,18 @@ export class AlertsService {
 
     private saveSettingsToStorage(): void {
         localStorage.setItem('f24_alert_settings', JSON.stringify(this.settings));
+    }
+
+    private loadSettingsFromStorage(): void {
+        try {
+            const stored = localStorage.getItem('f24_alert_settings');
+            if (!stored) return;
+
+            const parsed = JSON.parse(stored) as Partial<AlertSettings>;
+            this.updateSettings(parsed);
+        } catch (error) {
+            console.error('Failed to load alert settings from storage:', error);
+        }
     }
 
     /**
@@ -678,27 +730,6 @@ export class AlertsService {
                 category: 'price',
                 popular: true
             },
-            {
-                id: 'portfolio_value_change',
-                name: 'Portfolio Value Change',
-                description: 'Alert when portfolio value changes significantly',
-                template: {
-                    id: '',
-                    symbol: '',
-                    type: 'portfolio_value',
-                    isActive: false,
-                    threshold: 5,
-                    currency: 'USD',
-                    condition: {
-                        operator: 'percentage',
-                        value: 5
-                    },
-                    createdAt: new Date(),
-                    notificationSent: false
-                },
-                category: 'portfolio',
-                popular: true
-            }
         ];
     }
 }

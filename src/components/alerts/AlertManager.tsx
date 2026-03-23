@@ -1,23 +1,20 @@
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { PriceAlert, AlertSettings, AlertNotification, AlertHistory, AlertTemplate } from '../../lib/types';
 import { AlertsService } from '../../lib/services/alerts.service';
-import { 
-    Bell, 
-    Plus, 
-    Edit2, 
-    Trash2, 
-    Settings, 
-    TrendingUp, 
-    Volume2, 
-    Target, 
-    Clock, 
+import {
+    Bell,
+    Plus,
+    Edit2,
+    Trash2,
+    Settings,
+    TrendingUp,
+    Target,
+    Clock,
     Check,
     X,
     AlertTriangle,
     Eye,
     EyeOff,
-    RefreshCw,
-    ChevronDown,
     Zap
 } from 'lucide-react';
 import { CreateAlertModal } from './CreateAlertModal';
@@ -29,102 +26,105 @@ interface AlertManagerProps {
 }
 
 export const AlertManager: React.FC<AlertManagerProps> = ({ symbols, onAlertsChange }) => {
+    const alertService = useMemo(() => new AlertsService(AlertsService.getDefaultSettings()), []);
     const [alerts, setAlerts] = useState<PriceAlert[]>([]);
     const [notifications, setNotifications] = useState<AlertNotification[]>([]);
     const [history, setHistory] = useState<AlertHistory[]>([]);
     const [showCreateAlert, setShowCreateAlert] = useState(false);
     const [editingAlert, setEditingAlert] = useState<PriceAlert | null>(null);
+    const [templateDraft, setTemplateDraft] = useState<Partial<PriceAlert> | null>(null);
     const [activeTab, setActiveTab] = useState<'active' | 'history' | 'settings'>('active');
     const [showTemplates, setShowTemplates] = useState(false);
-    const [alertService, setAlertService] = useState<AlertsService | null>(null);
+    const [settings, setSettings] = useState<AlertSettings>(() => alertService.getSettings());
+
+    const refreshFromService = useCallback(() => {
+        const nextAlerts = alertService.getAlerts();
+        setAlerts(nextAlerts);
+        setNotifications([...alertService.getNotifications()]);
+        setHistory(alertService.getAlertHistory());
+        setSettings(alertService.getSettings());
+        onAlertsChange?.(nextAlerts);
+    }, [alertService, onAlertsChange]);
 
     useEffect(() => {
-        const settings = AlertsService.getDefaultSettings();
-        const service = new AlertsService(settings);
-        setAlertService(service);
-        
-        // Load existing data
-        setAlerts(service.getAlerts());
-        setNotifications(service.getNotifications());
-        setHistory(service.getAlertHistory());
-        
-        // Start monitoring for provided symbols
-        if (symbols.length > 0) {
-            service.startMonitoring(symbols);
+        refreshFromService();
+    }, [refreshFromService]);
+
+    useEffect(() => {
+        alertService.updateSettings(settings);
+        if (settings.enabled && symbols.length > 0) {
+            alertService.startMonitoring(symbols);
+        } else {
+            alertService.stopMonitoring();
         }
 
+        const intervalId = window.setInterval(refreshFromService, 1000);
         return () => {
-            service.stopMonitoring();
+            window.clearInterval(intervalId);
+            alertService.stopMonitoring();
         };
-    }, [symbols]);
+    }, [alertService, refreshFromService, settings, symbols]);
 
     const createAlert = (alertData: Omit<PriceAlert, 'id' | 'createdAt' | 'triggeredAt' | 'notificationSent'>) => {
-        if (!alertService) return;
-        
-        const newAlert = alertService.createAlert(alertData);
-        setAlerts(prev => [...prev, newAlert]);
-        onAlertsChange?.([...alerts, newAlert]);
+        alertService.createAlert(alertData);
+        refreshFromService();
         setShowCreateAlert(false);
+        setTemplateDraft(null);
     };
 
     const updateAlert = (alertId: string, updates: Partial<PriceAlert>) => {
-        if (!alertService) return;
-        
         alertService.updateAlert(alertId, updates);
-        setAlerts(prev => prev.map(alert => 
-            alert.id === alertId ? { ...alert, ...updates } : alert
-        ));
+        refreshFromService();
         setEditingAlert(null);
     };
 
     const deleteAlert = (alertId: string) => {
-        if (!alertService) return;
-        
         alertService.deleteAlert(alertId);
-        setAlerts(prev => prev.filter(alert => alert.id !== alertId));
+        refreshFromService();
     };
 
     const markNotificationRead = (notificationId: string) => {
-        if (!alertService) return;
-        
         alertService.markNotificationRead(notificationId);
-        setNotifications(prev => prev.map(notif => 
-            notif.id === notificationId ? { ...notif, read: true } : notif
-        ));
+        refreshFromService();
     };
 
     const toggleAlert = (alertId: string) => {
-        const alert = alerts.find(a => a.id === alertId);
+        const alert = alerts.find((item) => item.id === alertId);
         if (alert) {
             updateAlert(alertId, { isActive: !alert.isActive });
         }
     };
 
     const formatCurrency = (val: number) => {
-        return new Intl.NumberFormat('en-US', { 
-            style: 'currency', 
-            currency: 'USD', 
-            maximumFractionDigits: 2 
+        return new Intl.NumberFormat('en-US', {
+            style: 'currency',
+            currency: 'USD',
+            maximumFractionDigits: 2
         }).format(val);
     };
 
     const getAlertIcon = (type: PriceAlert['type']) => {
         switch (type) {
-            case 'price_above': return <TrendingUp className="text-green-400" size={16} />;
-            case 'price_below': return <TrendingUp className="text-red-400 rotate-180" size={16} />;
-            case 'percentage_change': return <Target className="text-blue-400" size={16} />;
-            case 'volume_spike': return <Volume2 className="text-purple-400" size={16} />;
-            case 'portfolio_value': return <Zap className="text-amber-400" size={16} />;
-            default: return <Bell className="text-gray-400" size={16} />;
+            case 'price_above':
+                return <TrendingUp className="text-green-400" size={16} />;
+            case 'price_below':
+                return <TrendingUp className="text-red-400 rotate-180" size={16} />;
+            case 'percentage_change':
+                return <Target className="text-blue-400" size={16} />;
+            case 'volume_spike':
+                return <AlertTriangle className="text-purple-400" size={16} />;
+            case 'portfolio_value':
+                return <Zap className="text-amber-400" size={16} />;
+            default:
+                return <Bell className="text-gray-400" size={16} />;
         }
     };
 
-    const activeAlerts = alerts.filter(alert => alert.isActive);
-    const unreadNotifications = notifications.filter(notif => !notif.read);
+    const activeAlerts = alerts.filter((alert) => alert.isActive);
+    const unreadNotifications = notifications.filter((notification) => !notification.read);
 
     return (
         <div className="h-full flex flex-col bg-[#121212] text-white">
-            {/* Header */}
             <div className="flex-none p-4 border-b border-gray-800 flex justify-between items-center bg-[#1a1a1a]">
                 <h1 className="text-xl font-bold flex items-center gap-2">
                     <Bell className="text-blue-400" size={24} />
@@ -153,13 +153,16 @@ export const AlertManager: React.FC<AlertManagerProps> = ({ symbols, onAlertsCha
                 </div>
             </div>
 
-            {/* Tabs */}
+            <div className="px-4 py-2 border-b border-gray-800 text-xs text-gray-500">
+                Monitoring source: Yahoo Finance free fallback. Volume and whole-portfolio alerts are intentionally disabled in free mode.
+            </div>
+
             <div className="flex border-b border-gray-800">
                 <button
                     onClick={() => setActiveTab('active')}
                     className={`px-4 py-3 text-sm font-medium transition-colors border-b-2 ${
-                        activeTab === 'active' 
-                            ? 'border-blue-500 text-white bg-gray-800/50' 
+                        activeTab === 'active'
+                            ? 'border-blue-500 text-white bg-gray-800/50'
                             : 'border-transparent text-gray-300 hover:text-white hover:bg-white/5'
                     }`}
                 >
@@ -168,8 +171,8 @@ export const AlertManager: React.FC<AlertManagerProps> = ({ symbols, onAlertsCha
                 <button
                     onClick={() => setActiveTab('history')}
                     className={`px-4 py-3 text-sm font-medium transition-colors border-b-2 ${
-                        activeTab === 'history' 
-                            ? 'border-blue-500 text-white bg-gray-800/50' 
+                        activeTab === 'history'
+                            ? 'border-blue-500 text-white bg-gray-800/50'
                             : 'border-transparent text-gray-300 hover:text-white hover:bg-white/5'
                     }`}
                 >
@@ -178,8 +181,8 @@ export const AlertManager: React.FC<AlertManagerProps> = ({ symbols, onAlertsCha
                 <button
                     onClick={() => setActiveTab('settings')}
                     className={`px-4 py-3 text-sm font-medium transition-colors border-b-2 ${
-                        activeTab === 'settings' 
-                            ? 'border-blue-500 text-white bg-gray-800/50' 
+                        activeTab === 'settings'
+                            ? 'border-blue-500 text-white bg-gray-800/50'
                             : 'border-transparent text-gray-300 hover:text-white hover:bg-white/5'
                     }`}
                 >
@@ -187,14 +190,16 @@ export const AlertManager: React.FC<AlertManagerProps> = ({ symbols, onAlertsCha
                 </button>
             </div>
 
-            {/* Content */}
             <div className="flex-1 overflow-auto">
                 {activeTab === 'active' && (
                     <div className="p-4">
                         <div className="flex justify-between items-center mb-4">
                             <h2 className="text-lg font-semibold">Active Alerts</h2>
                             <button
-                                onClick={() => setShowCreateAlert(true)}
+                                onClick={() => {
+                                    setTemplateDraft(null);
+                                    setShowCreateAlert(true);
+                                }}
                                 className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded font-medium flex items-center gap-2"
                             >
                                 <Plus size={16} /> Create Alert
@@ -205,65 +210,74 @@ export const AlertManager: React.FC<AlertManagerProps> = ({ symbols, onAlertsCha
                             <div className="text-center py-8 text-gray-500">
                                 <Bell size={48} className="mx-auto mb-4 opacity-50" />
                                 <p className="text-lg mb-2">No active alerts</p>
-                                <p className="text-sm">Create an alert to get notified when your stocks reach specific price levels.</p>
+                                <p className="text-sm">Create a free price alert for a symbol in your portfolio.</p>
                             </div>
                         ) : (
                             <div className="space-y-3">
-                                {activeAlerts.map(alert => (
-                                    <div key={alert.id} className="bg-gray-900 rounded-lg p-4 border border-gray-800">
-                                        <div className="flex items-start justify-between">
-                                            <div className="flex-1">
-                                                <div className="flex items-center gap-3 mb-2">
-                                                    {getAlertIcon(alert.type)}
-                                                    <h3 className="font-semibold text-lg">{alert.symbol}</h3>
-                                                    <span className={`px-2 py-1 text-xs rounded-full ${
-                                                        alert.isActive ? 'bg-green-500/20 text-green-400' : 'bg-gray-600/20 text-gray-400'
-                                                    }`}>
-                                                        {alert.isActive ? 'Active' : 'Paused'}
-                                                    </span>
-                                                </div>
-                                                <p className="text-gray-300 mb-2">
-                                                    {alert.type === 'price_above' && `Alert when price goes above ${formatCurrency(alert.threshold)}`}
-                                                    {alert.type === 'price_below' && `Alert when price goes below ${formatCurrency(alert.threshold)}`}
-                                                    {alert.type === 'percentage_change' && `Alert when price changes by ${alert.threshold}%`}
-                                                    {alert.type === 'volume_spike' && `Alert when volume spikes by ${alert.threshold}%`}
-                                                    {alert.type === 'portfolio_value' && `Alert when portfolio value changes by ${alert.threshold}%`}
-                                                </p>
-                                                {alert.currentValue && (
-                                                    <div className="text-sm text-gray-400">
-                                                        Current: {formatCurrency(alert.currentValue)}
+                                {activeAlerts.map((alert) => {
+                                    const unsupported = alert.type === 'volume_spike' || alert.type === 'portfolio_value';
+
+                                    return (
+                                        <div key={alert.id} className="bg-gray-900 rounded-lg p-4 border border-gray-800">
+                                            <div className="flex items-start justify-between">
+                                                <div className="flex-1">
+                                                    <div className="flex items-center gap-3 mb-2">
+                                                        {getAlertIcon(alert.type)}
+                                                        <h3 className="font-semibold text-lg">{alert.symbol}</h3>
+                                                        <span className={`px-2 py-1 text-xs rounded-full ${
+                                                            alert.isActive ? 'bg-green-500/20 text-green-400' : 'bg-gray-600/20 text-gray-400'
+                                                        }`}>
+                                                            {alert.isActive ? 'Active' : 'Paused'}
+                                                        </span>
+                                                        {unsupported && (
+                                                            <span className="px-2 py-1 text-xs rounded-full bg-amber-500/20 text-amber-300">
+                                                                Unsupported in free mode
+                                                            </span>
+                                                        )}
                                                     </div>
-                                                )}
-                                                <div className="text-xs text-gray-500">
-                                                    Created: {alert.createdAt.toLocaleDateString()}
+                                                    <p className="text-gray-300 mb-2">
+                                                        {alert.type === 'price_above' && `Alert when price goes above ${formatCurrency(alert.threshold)}`}
+                                                        {alert.type === 'price_below' && `Alert when price goes below ${formatCurrency(alert.threshold)}`}
+                                                        {alert.type === 'percentage_change' && `Alert when price changes by ${alert.threshold}%`}
+                                                        {alert.type === 'volume_spike' && `Saved legacy alert: volume spike ${alert.threshold}%`}
+                                                        {alert.type === 'portfolio_value' && `Saved legacy alert: portfolio change ${alert.threshold}%`}
+                                                    </p>
+                                                    {alert.currentValue !== undefined && (
+                                                        <div className="text-sm text-gray-400">
+                                                            Current: {formatCurrency(alert.currentValue)}
+                                                        </div>
+                                                    )}
+                                                    <div className="text-xs text-gray-500">
+                                                        Created: {alert.createdAt.toLocaleDateString()}
+                                                    </div>
                                                 </div>
-                                            </div>
-                                            <div className="flex gap-2">
-                                                <button
-                                                    onClick={() => setEditingAlert(alert)}
-                                                    className="p-2 bg-gray-800 hover:bg-gray-700 rounded text-gray-300 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-400/60"
-                                                    title="Edit Alert"
-                                                >
-                                                    <Edit2 size={16} />
-                                                </button>
-                                                <button
-                                                    onClick={() => toggleAlert(alert.id)}
-                                                    className="p-2 bg-gray-800 hover:bg-gray-700 rounded text-gray-300 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-400/60"
-                                                    title={alert.isActive ? 'Pause Alert' : 'Resume Alert'}
-                                                >
-                                                    {alert.isActive ? <EyeOff size={16} /> : <Eye size={16} />}
-                                                </button>
-                                                <button
-                                                    onClick={() => deleteAlert(alert.id)}
-                                                    className="p-2 bg-red-600/20 hover:bg-red-600/35 rounded text-red-300 hover:text-red-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400/60"
-                                                    title="Delete Alert"
-                                                >
-                                                    <Trash2 size={16} />
-                                                </button>
+                                                <div className="flex gap-2">
+                                                    <button
+                                                        onClick={() => setEditingAlert(alert)}
+                                                        className="p-2 bg-gray-800 hover:bg-gray-700 rounded text-gray-300 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-400/60"
+                                                        title="Edit Alert"
+                                                    >
+                                                        <Edit2 size={16} />
+                                                    </button>
+                                                    <button
+                                                        onClick={() => toggleAlert(alert.id)}
+                                                        className="p-2 bg-gray-800 hover:bg-gray-700 rounded text-gray-300 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-400/60"
+                                                        title={alert.isActive ? 'Pause Alert' : 'Resume Alert'}
+                                                    >
+                                                        {alert.isActive ? <EyeOff size={16} /> : <Eye size={16} />}
+                                                    </button>
+                                                    <button
+                                                        onClick={() => deleteAlert(alert.id)}
+                                                        className="p-2 bg-red-600/20 hover:bg-red-600/35 rounded text-red-300 hover:text-red-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400/60"
+                                                        title="Delete Alert"
+                                                    >
+                                                        <Trash2 size={16} />
+                                                    </button>
+                                                </div>
                                             </div>
                                         </div>
-                                    </div>
-                                ))}
+                                    );
+                                })}
                             </div>
                         )}
                     </div>
@@ -276,13 +290,13 @@ export const AlertManager: React.FC<AlertManagerProps> = ({ symbols, onAlertsCha
                             <div className="text-center py-8 text-gray-500">
                                 <Clock size={48} className="mx-auto mb-4 opacity-50" />
                                 <p className="text-lg mb-2">No alert history</p>
-                                <p className="text-sm">Alert notifications will appear here when they are triggered.</p>
+                                <p className="text-sm">Triggered notifications will appear here.</p>
                             </div>
                         ) : (
                             <div className="space-y-3">
-                                {notifications.map(notification => (
-                                    <div 
-                                        key={notification.id} 
+                                {notifications.map((notification) => (
+                                    <div
+                                        key={notification.id}
                                         className={`bg-gray-900 rounded-lg p-4 border border-gray-800 ${
                                             notification.read ? 'opacity-60' : ''
                                         }`}
@@ -296,12 +310,10 @@ export const AlertManager: React.FC<AlertManagerProps> = ({ symbols, onAlertsCha
                                                         notification.type === 'error' ? 'bg-red-500/20' :
                                                         'bg-blue-500/20'
                                                     }`}>
-                                                        {
-                                                            notification.type === 'success' ? <Check className="text-green-400" size={14} /> :
+                                                        {notification.type === 'success' ? <Check className="text-green-400" size={14} /> :
                                                             notification.type === 'warning' ? <AlertTriangle className="text-amber-400" size={14} /> :
                                                             notification.type === 'error' ? <X className="text-red-400" size={14} /> :
-                                                            <Bell className="text-blue-400" size={14} />
-                                                        }
+                                                            <Bell className="text-blue-400" size={14} />}
                                                     </div>
                                                     <h3 className="font-semibold">{notification.title}</h3>
                                                     <span className="text-xs text-gray-500">
@@ -323,31 +335,43 @@ export const AlertManager: React.FC<AlertManagerProps> = ({ symbols, onAlertsCha
                                 ))}
                             </div>
                         )}
+
+                        {history.length > 0 && (
+                            <div className="mt-6 text-xs text-gray-500">
+                                Stored event history: {history.length} entries
+                            </div>
+                        )}
                     </div>
                 )}
 
-                {activeTab === 'settings' && <AlertSettingsPanel />}
+                {activeTab === 'settings' && (
+                    <AlertSettingsPanel
+                        settings={settings}
+                        onChange={setSettings}
+                    />
+                )}
             </div>
 
-            {/* Create/Edit Alert Modal */}
             {(showCreateAlert || editingAlert) && (
                 <CreateAlertModal
                     alert={editingAlert}
+                    initialValues={templateDraft}
                     symbols={symbols}
                     onSave={createAlert}
                     onUpdate={updateAlert}
                     onClose={() => {
                         setShowCreateAlert(false);
                         setEditingAlert(null);
+                        setTemplateDraft(null);
                     }}
                 />
             )}
 
-            {/* Templates Modal */}
             {showTemplates && (
                 <AlertTemplatesModal
                     templates={AlertsService.getAlertTemplates()}
                     onSelect={(template: AlertTemplate) => {
+                        setTemplateDraft({ ...template.template, symbol: '' });
                         setShowCreateAlert(true);
                         setShowTemplates(false);
                     }}
@@ -358,35 +382,53 @@ export const AlertManager: React.FC<AlertManagerProps> = ({ symbols, onAlertsCha
     );
 };
 
-// Alert Settings Panel Component
-const AlertSettingsPanel: React.FC = () => {
-    const [settings, setSettings] = useState(AlertsService.getDefaultSettings());
-    const [alertService] = useState<AlertsService | null>(null);
+const AlertSettingsPanel: React.FC<{
+    settings: AlertSettings;
+    onChange: (settings: AlertSettings) => void;
+}> = ({ settings, onChange }) => {
+    const updateNotificationChannel = (channel: 'in_app' | 'email' | 'push', value: boolean) => {
+        onChange({
+            ...settings,
+            notificationChannels: {
+                ...settings.notificationChannels,
+                [channel]: value,
+            },
+        });
+    };
 
-    useEffect(() => {
-        if (alertService) {
-            alertService.updateSettings(settings);
-        }
-    }, [settings, alertService]);
-
-    const updateSetting = (key: string, value: any) => {
-        setSettings(prev => ({ ...prev, [key]: value }));
+    const updateQuietHours = (field: 'enabled' | 'start' | 'end', value: boolean | string) => {
+        onChange({
+            ...settings,
+            quietHours: {
+                ...settings.quietHours,
+                [field]: value,
+            },
+        });
     };
 
     return (
         <div className="p-4 space-y-6">
             <h2 className="text-lg font-semibold mb-4">Alert Settings</h2>
-            
+
             <div className="space-y-4">
                 <div className="bg-gray-900 rounded-lg p-4 border border-gray-800">
                     <h3 className="font-medium mb-3">Notification Channels</h3>
                     <div className="space-y-3">
                         <label className="flex items-center justify-between">
+                            <span>Enable Alerts</span>
+                            <input
+                                type="checkbox"
+                                checked={settings.enabled}
+                                onChange={(e) => onChange({ ...settings, enabled: e.target.checked })}
+                                className="w-4 h-4"
+                            />
+                        </label>
+                        <label className="flex items-center justify-between">
                             <span>In-App Notifications</span>
                             <input
                                 type="checkbox"
                                 checked={settings.notificationChannels.in_app}
-                                onChange={(e) => updateSetting('notificationChannels.in_app', e.target.checked)}
+                                onChange={(e) => updateNotificationChannel('in_app', e.target.checked)}
                                 className="w-4 h-4"
                             />
                         </label>
@@ -395,7 +437,7 @@ const AlertSettingsPanel: React.FC = () => {
                             <input
                                 type="checkbox"
                                 checked={settings.notificationChannels.email}
-                                onChange={(e) => updateSetting('notificationChannels.email', e.target.checked)}
+                                onChange={(e) => updateNotificationChannel('email', e.target.checked)}
                                 className="w-4 h-4"
                             />
                         </label>
@@ -404,7 +446,7 @@ const AlertSettingsPanel: React.FC = () => {
                             <input
                                 type="checkbox"
                                 checked={settings.notificationChannels.push}
-                                onChange={(e) => updateSetting('notificationChannels.push', e.target.checked)}
+                                onChange={(e) => updateNotificationChannel('push', e.target.checked)}
                                 className="w-4 h-4"
                             />
                         </label>
@@ -419,7 +461,7 @@ const AlertSettingsPanel: React.FC = () => {
                             <input
                                 type="checkbox"
                                 checked={settings.quietHours.enabled}
-                                onChange={(e) => updateSetting('quietHours.enabled', e.target.checked)}
+                                onChange={(e) => updateQuietHours('enabled', e.target.checked)}
                                 className="w-4 h-4"
                             />
                         </label>
@@ -430,7 +472,7 @@ const AlertSettingsPanel: React.FC = () => {
                                     <input
                                         type="time"
                                         value={settings.quietHours.start}
-                                        onChange={(e) => updateSetting('quietHours.start', e.target.value)}
+                                        onChange={(e) => updateQuietHours('start', e.target.value)}
                                         className="bg-gray-800 border border-gray-700 rounded px-3 py-2 text-white"
                                     />
                                 </div>
@@ -439,7 +481,7 @@ const AlertSettingsPanel: React.FC = () => {
                                     <input
                                         type="time"
                                         value={settings.quietHours.end}
-                                        onChange={(e) => updateSetting('quietHours.end', e.target.value)}
+                                        onChange={(e) => updateQuietHours('end', e.target.value)}
                                         className="bg-gray-800 border border-gray-700 rounded px-3 py-2 text-white"
                                     />
                                 </div>
@@ -456,7 +498,7 @@ const AlertSettingsPanel: React.FC = () => {
                             <input
                                 type="number"
                                 value={settings.cooldownPeriod}
-                                onChange={(e) => updateSetting('cooldownPeriod', parseInt(e.target.value))}
+                                onChange={(e) => onChange({ ...settings, cooldownPeriod: parseInt(e.target.value, 10) || 1 })}
                                 min="1"
                                 max="60"
                                 className="bg-gray-800 border border-gray-700 rounded px-3 py-2 text-white w-full"
@@ -467,7 +509,7 @@ const AlertSettingsPanel: React.FC = () => {
                             <input
                                 type="number"
                                 value={settings.maxAlertsPerDay}
-                                onChange={(e) => updateSetting('maxAlertsPerDay', parseInt(e.target.value))}
+                                onChange={(e) => onChange({ ...settings, maxAlertsPerDay: parseInt(e.target.value, 10) || 1 })}
                                 min="1"
                                 max="100"
                                 className="bg-gray-800 border border-gray-700 rounded px-3 py-2 text-white w-full"

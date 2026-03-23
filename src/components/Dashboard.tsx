@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
     Area,
     AreaChart,
@@ -11,13 +11,33 @@ import {
     YAxis,
 } from 'recharts';
 import { Activity, ArrowDownRight, Clock, DollarSign, Download, PieChart, TrendingUp } from 'lucide-react';
-import { exportToExcel, exportToPDF } from '../lib/export';
 import { getCachedRates, getExchangeRates } from '../lib/exchange-rate-service';
-import { fetchStockPrices, type StockPrice } from '../lib/price-service';
+import { calculateAnnualizedReturn, calculateWinLossRatio } from '../lib/performance-calculator';
+import {
+    clearPriceCache,
+    fetchStockPrices,
+    getSymbolOverrides,
+    removeSymbolOverride,
+    setSymbolOverride,
+    type StockPrice,
+} from '../lib/price-service';
 import { CalculationResult, ClosedTrade, Dividend, FeeRecord, Lot } from '../lib/types';
-import { TaxDashboard } from './tax-optimization/TaxDashboard';
-import { AlertManager } from './alerts/AlertManager';
-import { SearchPanel } from './search/SearchPanel';
+
+const TaxDashboard = lazy(async () => ({
+    default: (await import('./tax-optimization/TaxDashboard')).TaxDashboard,
+}));
+
+const AlertManager = lazy(async () => ({
+    default: (await import('./alerts/AlertManager')).AlertManager,
+}));
+
+const SearchPanel = lazy(async () => ({
+    default: (await import('./search/SearchPanel')).SearchPanel,
+}));
+
+const SymbolOverridesModal = lazy(async () => ({
+    default: (await import('./positions/SymbolOverridesModal')).SymbolOverridesModal,
+}));
 
 interface DashboardProps {
     data: CalculationResult;
@@ -50,8 +70,11 @@ export const Dashboard: React.FC<DashboardProps> = ({ data, onReset }) => {
     const [fetchingRates, setFetchingRates] = useState(false);
     const [ratesLastUpdated, setRatesLastUpdated] = useState<Date | null>(() => getCachedRates()?.lastUpdated ?? null);
     const [fetchingPrices, setFetchingPrices] = useState(false);
+    const [exportingFormat, setExportingFormat] = useState<'pdf' | 'excel' | null>(null);
     const [pricesLastUpdated, setPricesLastUpdated] = useState<Date | null>(null);
     const [stockPrices, setStockPrices] = useState<Map<string, StockPrice>>(new Map());
+    const [showSymbolOverrides, setShowSymbolOverrides] = useState(false);
+    const [symbolOverrides, setSymbolOverrides] = useState<Record<string, string>>(() => getSymbolOverrides());
 
     const [exchangeRates, setExchangeRates] = useState<Record<string, number>>(() => {
         const cached = getCachedRates();
@@ -62,6 +85,10 @@ export const Dashboard: React.FC<DashboardProps> = ({ data, onReset }) => {
 
     useEffect(() => {
         setCashBalances(data.calculated_cash_balances ?? {});
+    }, [data]);
+
+    useEffect(() => {
+        setSymbolOverrides(getSymbolOverrides());
     }, [data]);
 
     useEffect(() => {
@@ -239,12 +266,16 @@ export const Dashboard: React.FC<DashboardProps> = ({ data, onReset }) => {
                     unrealized: marketValue - totalCost,
                     currentPrice,
                     hasLivePrice: !!live,
+                    liveSymbol: live?.symbol ?? null,
+                    liveSource: live?.source ?? null,
+                    overrideSymbol: symbolOverrides[ticker] ?? null,
                 };
             })
             .sort((a, b) => a.ticker.localeCompare(b.ticker));
-    }, [processedData.open_positions, stockPrices, selectedCurrency, exchangeRates]);
+    }, [processedData.open_positions, stockPrices, selectedCurrency, exchangeRates, symbolOverrides]);
 
     const totalMarketValue = openPositionsSummary.reduce((sum, p) => sum + p.marketValue, 0);
+    const missingLivePriceCount = openPositionsSummary.filter((position) => !position.hasLivePrice).length;
 
     const totalCashValue = useMemo(() => {
         return Object.entries(cashBalances).reduce((sum, [currency, amount]) => {
@@ -253,6 +284,54 @@ export const Dashboard: React.FC<DashboardProps> = ({ data, onReset }) => {
     }, [cashBalances, selectedCurrency, exchangeRates]);
 
     const netAssets = totalMarketValue + totalCashValue;
+
+    const selectedCurrencyPerformance = useMemo(() => {
+        const totalInvested = data.cash_transactions.reduce((sum, transaction) => {
+            const direction = transaction.type === 'DEPOSIT' ? 1 : -1;
+            return sum + (convert(transaction.amount, transaction.currency, selectedCurrency) * direction);
+        }, 0);
+
+        const currentValue = totalCashValue + totalMarketValue;
+        const roi = totalInvested > 0 ? ((currentValue - totalInvested) / totalInvested) * 100 : 0;
+        const winLossRatio = calculateWinLossRatio(processedData.closed_trades);
+
+        const datedEvents = [
+            ...data.cash_transactions.map((item) => toDate(item.date)),
+            ...data.closed_trades.map((item) => toDate(item.date)),
+            ...data.dividends.map((item) => toDate(item.date)),
+            ...data.fees.map((item) => toDate(item.date)),
+        ].sort((a, b) => a.getTime() - b.getTime());
+
+        const annualizedReturn = totalInvested > 0 && datedEvents.length > 0
+            ? calculateAnnualizedReturn(roi, datedEvents[0], new Date())
+            : 0;
+
+        return {
+            totalInvested,
+            currentValue,
+            roi,
+            annualizedReturn,
+            winLossRatio,
+            averageHoldingPeriod: data.performance_metrics?.averageHoldingPeriod ?? 0,
+        };
+    }, [
+        data.cash_transactions,
+        data.closed_trades,
+        data.dividends,
+        data.fees,
+        data.performance_metrics?.averageHoldingPeriod,
+        processedData.closed_trades,
+        selectedCurrency,
+        totalCashValue,
+        totalMarketValue,
+        exchangeRates,
+    ]);
+
+    const hasPerformanceData = (
+        data.cash_transactions.length > 0
+        || processedData.closed_trades.length > 0
+        || openPositionsSummary.length > 0
+    );
 
     const handleFetchRates = async () => {
         setFetchingRates(true);
@@ -285,6 +364,28 @@ export const Dashboard: React.FC<DashboardProps> = ({ data, onReset }) => {
         }
     };
 
+    const handleSaveSymbolOverrides = async (nextOverrides: Record<string, string>) => {
+        const trackedSymbols = Object.keys(data.open_positions);
+
+        trackedSymbols.forEach((symbol) => {
+            const next = nextOverrides[symbol]?.trim().toUpperCase() ?? '';
+            if (next) {
+                setSymbolOverride(symbol, next);
+            } else {
+                removeSymbolOverride(symbol);
+            }
+        });
+
+        clearPriceCache();
+        setStockPrices(new Map());
+        setSymbolOverrides(getSymbolOverrides());
+        setShowSymbolOverrides(false);
+
+        if (trackedSymbols.length > 0) {
+            await handleFetchPrices();
+        }
+    };
+
     const formatCurrency = (value: number, currencyOverride?: string): string => {
         return new Intl.NumberFormat('en-US', {
             style: 'currency',
@@ -293,7 +394,8 @@ export const Dashboard: React.FC<DashboardProps> = ({ data, onReset }) => {
         }).format(value);
     };
 
-    const exportCurrentView = (format: 'pdf' | 'excel') => {
+    const exportCurrentView = async (format: 'pdf' | 'excel') => {
+        setExportingFormat(format);
         const exportData: CalculationResult = {
             ...data,
             closed_trades: processedData.closed_trades,
@@ -322,10 +424,16 @@ export const Dashboard: React.FC<DashboardProps> = ({ data, onReset }) => {
             openPositionsSource: data.openPositionsSource,
         };
 
-        if (format === 'pdf') {
-            exportToPDF(exportData, selectedYear);
-        } else {
-            exportToExcel(exportData, selectedYear);
+        try {
+            const { exportToPDF, exportToExcel } = await import('../lib/export');
+
+            if (format === 'pdf') {
+                exportToPDF(exportData, selectedYear, selectedCurrency);
+            } else {
+                exportToExcel(exportData, selectedYear, selectedCurrency);
+            }
+        } finally {
+            setExportingFormat(null);
         }
     };
 
@@ -414,21 +522,31 @@ export const Dashboard: React.FC<DashboardProps> = ({ data, onReset }) => {
                     disabled={fetchingPrices || Object.keys(data.open_positions).length === 0}
                     className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white disabled:bg-gray-700 disabled:cursor-not-allowed rounded text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70"
                 >
-                    {fetchingPrices ? 'Updating prices...' : 'Update Prices'}
+                    {fetchingPrices ? 'Updating prices...' : 'Update Prices (Yahoo)'}
+                </button>
+
+                <button
+                    onClick={() => setShowSymbolOverrides(true)}
+                    disabled={Object.keys(data.open_positions).length === 0}
+                    className="px-3 py-1.5 bg-gray-800 hover:bg-gray-700 text-gray-100 rounded text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-400/60 disabled:bg-gray-700 disabled:cursor-not-allowed"
+                >
+                    Symbol Overrides
                 </button>
 
                 <button
                     onClick={() => exportCurrentView('pdf')}
+                    disabled={exportingFormat !== null}
                     className="px-3 py-1.5 bg-gray-800 hover:bg-gray-700 text-gray-100 rounded text-sm flex items-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-400/60"
                 >
-                    <Download size={14} /> Export PDF
+                    <Download size={14} /> {exportingFormat === 'pdf' ? 'Exporting PDF...' : 'Export PDF'}
                 </button>
 
                 <button
                     onClick={() => exportCurrentView('excel')}
+                    disabled={exportingFormat !== null}
                     className="px-3 py-1.5 bg-gray-800 hover:bg-gray-700 text-gray-100 rounded text-sm flex items-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-400/60"
                 >
-                    <Download size={14} /> Export Excel
+                    <Download size={14} /> {exportingFormat === 'excel' ? 'Exporting Excel...' : 'Export Excel'}
                 </button>
 
                 <button
@@ -440,8 +558,9 @@ export const Dashboard: React.FC<DashboardProps> = ({ data, onReset }) => {
             </div>
 
             <div className="px-4 py-2 text-xs text-gray-500 border-b border-gray-800">
-                Rates source base: USD
+                FX source: exchangerate-api (base USD)
                 {ratesLastUpdated ? ` | Last updated: ${ratesLastUpdated.toLocaleString()}` : ''}
+                {' | Market prices: Yahoo Finance free fallback'}
                 {pricesLastUpdated ? ` | Prices updated: ${pricesLastUpdated.toLocaleString()}` : ''}
             </div>
 
@@ -454,12 +573,12 @@ export const Dashboard: React.FC<DashboardProps> = ({ data, onReset }) => {
                     <KpiCard title="Fees" value={formatCurrency(processedData.total_fees_paid)} icon={<ArrowDownRight size={16} />} tone="purple" />
                 </div>
 
-                {data.performance_metrics && (
+                {hasPerformanceData && (
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                        <KpiCard title="ROI" value={`${data.performance_metrics.roi.toFixed(2)}%`} icon={<TrendingUp size={16} />} tone="blue" />
-                        <KpiCard title="Annualized" value={`${data.performance_metrics.annualizedReturn.toFixed(2)}%`} icon={<TrendingUp size={16} />} tone="emerald" />
-                        <KpiCard title="Win Rate" value={`${data.performance_metrics.winLossRatio.winRate.toFixed(1)}%`} icon={<TrendingUp size={16} />} tone="green" />
-                        <KpiCard title="Avg Hold" value={`${Math.round(data.performance_metrics.averageHoldingPeriod)} days`} icon={<Clock size={16} />} tone="purple" />
+                        <KpiCard title="ROI" value={`${selectedCurrencyPerformance.roi.toFixed(2)}%`} icon={<TrendingUp size={16} />} tone="blue" />
+                        <KpiCard title="Annualized" value={`${selectedCurrencyPerformance.annualizedReturn.toFixed(2)}%`} icon={<TrendingUp size={16} />} tone="emerald" />
+                        <KpiCard title="Win Rate" value={`${selectedCurrencyPerformance.winLossRatio.winRate.toFixed(1)}%`} icon={<TrendingUp size={16} />} tone="green" />
+                        <KpiCard title="Avg Hold" value={`${Math.round(selectedCurrencyPerformance.averageHoldingPeriod)} days`} icon={<Clock size={16} />} tone="purple" />
                     </div>
                 )}
 
@@ -542,9 +661,11 @@ export const Dashboard: React.FC<DashboardProps> = ({ data, onReset }) => {
 
                     {(activeTab === 'tax' || activeTab === 'alerts' || activeTab === 'search') ? (
                         <div className="h-[65vh]">
-                            {activeTab === 'tax' && <TaxDashboard data={data} />}
-                            {activeTab === 'alerts' && <AlertManager symbols={symbolsForAlerts} />}
-                            {activeTab === 'search' && <SearchPanel data={data} />}
+                            <Suspense fallback={<PanelLoading label={`Loading ${activeTab}...`} />}>
+                                {activeTab === 'tax' && <TaxDashboard data={data} />}
+                                {activeTab === 'alerts' && <AlertManager symbols={symbolsForAlerts} />}
+                                {activeTab === 'search' && <SearchPanel data={data} />}
+                            </Suspense>
                         </div>
                     ) : (
                         <div className="max-h-[55vh] overflow-auto">
@@ -581,39 +702,63 @@ export const Dashboard: React.FC<DashboardProps> = ({ data, onReset }) => {
                         )}
 
                         {activeTab === 'positions' && (
-                            <Table>
-                                <thead>
-                                    <tr className="text-gray-400 border-b border-gray-800 text-xs uppercase">
-                                        <Th>Ticker</Th>
-                                        <Th>Qty</Th>
-                                        <Th align="right">Current Price</Th>
-                                        <Th align="right">Avg Cost</Th>
-                                        <Th align="right">Total Cost</Th>
-                                        <Th align="right">Market Value</Th>
-                                        <Th align="right">Unrealized</Th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {openPositionsSummary.map((position) => (
-                                        <tr key={position.ticker} className="border-b border-gray-800/70 hover:bg-white/5">
-                                            <Td className="font-semibold text-blue-300">{position.ticker}</Td>
-                                            <Td>{position.quantity}</Td>
-                                            <Td align="right" className={position.hasLivePrice ? 'text-emerald-300' : 'text-gray-300'}>
-                                                {formatCurrency(position.currentPrice)}
-                                            </Td>
-                                            <Td align="right">{formatCurrency(position.avgCost)}</Td>
-                                            <Td align="right">{formatCurrency(position.totalCost)}</Td>
-                                            <Td align="right">{formatCurrency(position.marketValue)}</Td>
-                                            <Td align="right" className={position.unrealized >= 0 ? 'text-emerald-400' : 'text-red-400'}>
-                                                {formatCurrency(position.unrealized)}
-                                            </Td>
-                                        </tr>
-                                    ))}
-                                    {openPositionsSummary.length === 0 && (
-                                        <tr><Td colSpan={7} className="text-center text-gray-500 py-6">No open positions.</Td></tr>
+                            <div>
+                                <div className="px-4 py-3 text-xs text-gray-500 border-b border-gray-800 flex flex-wrap gap-3 items-center">
+                                    <span>Live prices use Yahoo Finance symbol matching plus any manual overrides you save.</span>
+                                    {missingLivePriceCount > 0 && (
+                                        <span className="text-amber-300">
+                                            {missingLivePriceCount} position{missingLivePriceCount === 1 ? '' : 's'} still using imported fallback prices.
+                                        </span>
                                     )}
-                                </tbody>
-                            </Table>
+                                </div>
+                                <Table>
+                                    <thead>
+                                        <tr className="text-gray-400 border-b border-gray-800 text-xs uppercase">
+                                            <Th>Ticker</Th>
+                                            <Th>Qty</Th>
+                                            <Th align="right">Current Price</Th>
+                                            <Th align="right">Avg Cost</Th>
+                                            <Th align="right">Total Cost</Th>
+                                            <Th align="right">Market Value</Th>
+                                            <Th align="right">Unrealized</Th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {openPositionsSummary.map((position) => (
+                                            <tr key={position.ticker} className="border-b border-gray-800/70 hover:bg-white/5">
+                                                <Td className="font-semibold text-blue-300">
+                                                    <div>{position.ticker}</div>
+                                                    {(position.overrideSymbol || (position.liveSymbol && position.liveSymbol !== position.ticker)) && (
+                                                        <div className="text-xs text-gray-500 font-normal mt-1">
+                                                            {position.overrideSymbol
+                                                                ? `Override: ${position.overrideSymbol}`
+                                                                : `Resolved as: ${position.liveSymbol}`}
+                                                        </div>
+                                                    )}
+                                                </Td>
+                                                <Td>{position.quantity}</Td>
+                                                <Td align="right" className={position.hasLivePrice ? 'text-emerald-300' : 'text-gray-300'}>
+                                                    <div>{formatCurrency(position.currentPrice)}</div>
+                                                    {position.hasLivePrice && position.liveSource && (
+                                                        <div className="text-xs text-gray-500 mt-1">
+                                                            {position.liveSource === 'CACHE' ? 'cached quote' : `via ${position.liveSymbol}`}
+                                                        </div>
+                                                    )}
+                                                </Td>
+                                                <Td align="right">{formatCurrency(position.avgCost)}</Td>
+                                                <Td align="right">{formatCurrency(position.totalCost)}</Td>
+                                                <Td align="right">{formatCurrency(position.marketValue)}</Td>
+                                                <Td align="right" className={position.unrealized >= 0 ? 'text-emerald-400' : 'text-red-400'}>
+                                                    {formatCurrency(position.unrealized)}
+                                                </Td>
+                                            </tr>
+                                        ))}
+                                        {openPositionsSummary.length === 0 && (
+                                            <tr><Td colSpan={7} className="text-center text-gray-500 py-6">No open positions.</Td></tr>
+                                        )}
+                                    </tbody>
+                                </Table>
+                            </div>
                         )}
 
                         {activeTab === 'dividends' && (
@@ -670,25 +815,29 @@ export const Dashboard: React.FC<DashboardProps> = ({ data, onReset }) => {
 
                         {activeTab === 'performance' && (
                             <div className="p-4 space-y-6">
-                                {data.performance_metrics ? (
+                                {hasPerformanceData ? (
                                     <>
                                         <div className="grid grid-cols-2 gap-4">
                                             <div className="bg-gray-800 rounded-lg p-4">
                                                 <div className="text-gray-400 text-xs uppercase mb-1">Total Invested</div>
-                                                <div className="text-2xl font-bold text-white">{formatCurrency(data.performance_metrics.totalInvested)}</div>
+                                                <div className="text-2xl font-bold text-white">{formatCurrency(selectedCurrencyPerformance.totalInvested)}</div>
                                             </div>
                                             <div className="bg-gray-800 rounded-lg p-4">
                                                 <div className="text-gray-400 text-xs uppercase mb-1">Current Value</div>
-                                                <div className="text-2xl font-bold text-white">{formatCurrency(data.performance_metrics.currentValue)}</div>
+                                                <div className="text-2xl font-bold text-white">{formatCurrency(selectedCurrencyPerformance.currentValue)}</div>
                                             </div>
                                             <div className="bg-gray-800 rounded-lg p-4">
                                                 <div className="text-gray-400 text-xs uppercase mb-1">Winning Trades</div>
-                                                <div className="text-2xl font-bold text-green-400">{data.performance_metrics.winLossRatio.wins}</div>
+                                                <div className="text-2xl font-bold text-green-400">{selectedCurrencyPerformance.winLossRatio.wins}</div>
                                             </div>
                                             <div className="bg-gray-800 rounded-lg p-4">
                                                 <div className="text-gray-400 text-xs uppercase mb-1">Losing Trades</div>
-                                                <div className="text-2xl font-bold text-red-400">{data.performance_metrics.winLossRatio.losses}</div>
+                                                <div className="text-2xl font-bold text-red-400">{selectedCurrencyPerformance.winLossRatio.losses}</div>
                                             </div>
+                                        </div>
+
+                                        <div className="text-xs text-gray-500">
+                                            Performance values are normalized into {selectedCurrency} using the current FX cache.
                                         </div>
 
                                         <div>
@@ -752,6 +901,18 @@ export const Dashboard: React.FC<DashboardProps> = ({ data, onReset }) => {
                     )}
                 </div>
             </div>
+
+            {showSymbolOverrides && (
+                <Suspense fallback={<PanelLoading label="Loading symbol overrides..." />}>
+                    <SymbolOverridesModal
+                        symbols={Object.keys(data.open_positions)}
+                        overrides={symbolOverrides}
+                        livePrices={stockPrices}
+                        onSave={handleSaveSymbolOverrides}
+                        onClose={() => setShowSymbolOverrides(false)}
+                    />
+                </Suspense>
+            )}
         </div>
     );
 };
@@ -788,6 +949,12 @@ const TabButton: React.FC<{ active: boolean; onClick: () => void; label: string 
 
 const Table: React.FC<{ children: React.ReactNode }> = ({ children }) => (
     <table className="w-full text-sm">{children}</table>
+);
+
+const PanelLoading: React.FC<{ label: string }> = ({ label }) => (
+    <div className="h-full flex items-center justify-center text-sm text-gray-500">
+        {label}
+    </div>
 );
 
 const Th: React.FC<{ children: React.ReactNode; align?: 'left' | 'right' }> = ({ children, align = 'left' }) => (

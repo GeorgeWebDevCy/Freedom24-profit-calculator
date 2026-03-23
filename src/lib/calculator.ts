@@ -490,6 +490,10 @@ export class ProfitCalculator {
             calculated_cash_balances: cashBalances,
             totals_by_currency: totalsByCurrency,
             openPositionsSource: Object.keys(this.importedPositions).length > 0 ? 'IMPORTED' : 'CALCULATED',
+            source_trades: this.trades.map((trade) => ({
+                ...trade,
+                date: new Date(trade.date),
+            })),
             performance_metrics: performanceMetrics,
             taxCalculations,
             taxLots,

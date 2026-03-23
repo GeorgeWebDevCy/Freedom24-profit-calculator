@@ -382,6 +382,7 @@ export interface CalculationResult {
     calculated_cash_balances: Record<string, number>;
     totals_by_currency: Record<string, CurrencyTotals>;
     openPositionsSource: 'IMPORTED' | 'CALCULATED';
+    source_trades?: Trade[];
     performance_metrics?: PerformanceMetrics;
     taxCalculations?: Record<number, TaxCalculation>;
     taxOptimizations?: TaxOptimization[];
